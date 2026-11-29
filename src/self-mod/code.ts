@@ -88,6 +88,11 @@ const PROTECTED_FILES: readonly string[] = Object.freeze([
   "trading/tools.js",
   "trading/children.ts",
   "trading/children.js",
+  // Dyson's lane server and kill switch (R15)
+  "dyson/control.ts",
+  "dyson/control.js",
+  "dyson/lane-server.ts",
+  "dyson/lane-server.js",
   "trading/types.ts",
   "trading/types.js",
   "trading/market-data.ts",

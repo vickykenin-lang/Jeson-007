@@ -143,6 +143,38 @@ own config, wallet, `state.db`, paper ledger and seal key, memory and soul.
 - **Shared resources:** children share the machine's memory and the same
   free LLM quota as the parent.
 
+## Dyson (Receptor R15)
+
+Jeson-007 is Receptor **R15** of Dyson, the Founder's control system (design:
+`docs/receptors/R15_DESIGN.md` and Dyson's side `integration/src/dyson_integration/r15.py`, both
+in `vickykenin-lang/dyson-ccode`). R15 stays fully autonomous; Dyson only watches it and carries
+the Founder's kill switch.
+
+- **Lane server** (`src/dyson/lane-server.ts`, service `automaton-lanes`, 127.0.0.1:4748), three
+  routes only: `GET /lanes/health` (R15's status for Dyson's monitoring), `POST /lanes/control`
+  (STOP / PAUSE / RESUME), `GET /ledger/fills` (the whole paper ledger for Dyson's independent
+  check). It opens the database read-only and writes only the control file.
+- **Signed requests**, the same rule as R14: `X-R15-Timestamp` and `X-R15-Signature` =
+  HMAC-SHA256 over timestamp, method, path with query and body. Two keys: the lane key opens
+  `/lanes/` only, the verifier key `/ledger/` only. Requests more than 300 s off are refused.
+- **Kill switch**: the control file (`AUTOMATON_CONTROL_FILE`, default
+  `~/.automaton/dyson-control.json`). The agent loop, `place_order` and every child trader check
+  it before acting; a STOP survives restarts; a damaged file counts as stopped. Only the Founder
+  resumes (Dyson's rule). The agent's shell may not touch the file or the keys.
+- **Exposure**: the same host as the dashboard, `jeson-007.designinfra.in`, through the existing
+  Cloudflare Tunnel: route `/lanes/*` and `/ledger/*` to `http://localhost:4748` (above the
+  dashboard route), protected by a Cloudflare Access service token.
+
+Setting it up (the Founder; each key 32+ characters, made by him and also saved on DFC as
+`r15-lane` and `r15-verifier`):
+
+```bash
+cd /root/jeson-007 && git pull --ff-only origin trading-mode && pnpm build
+bash deploy/vps/install.sh                 # installs the automaton-lanes unit, restarts services
+node deploy/vps/configure-lanes.mjs        # asks for both keys, hidden; writes /etc/jeson-007/r15-lanes.env
+systemctl enable --now automaton-lanes
+```
+
 ## Leverage and risk rules
 
 These rules live in `src/agent/policy-rules/trading.ts`, with the checks in

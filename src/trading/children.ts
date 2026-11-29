@@ -22,6 +22,7 @@ import readline from "readline";
 import Database from "better-sqlite3";
 import type BetterSqlite3 from "better-sqlite3";
 import { getAutomatonDir } from "../identity/wallet.js";
+import { CONTROL_FILE_ENV, controlFilePath } from "../dyson/control.js";
 import { createLogger } from "../observability/logger.js";
 import { applyCharge, getSnapshot } from "./ledger.js";
 import { marketDate } from "./market-data.js";
@@ -210,7 +211,8 @@ export function launchChild(db: DB, row: LocalChildRow): void {
   const cmd = childCommand ?? { command: process.execPath, args: [entryScript(), "--run"] };
   const proc = spawn(cmd.command, cmd.args, {
     cwd: process.cwd(),
-    env: { ...process.env, HOME: row.home },
+    // One STOP halts the whole family: children read the parent's control file.
+    env: { ...process.env, HOME: row.home, [CONTROL_FILE_ENV]: controlFilePath() },
     stdio: ["ignore", "pipe", "pipe"],
   });
   running.set(row.name, proc);

@@ -60,11 +60,11 @@ pnpm install --frozen-lockfile
 pnpm build
 
 echo "==> systemd services"
-for unit in automaton automaton-dashboard; do
+for unit in automaton automaton-dashboard automaton-lanes; do
   sed "s#__APP_DIR__#$APP_DIR#g" "deploy/vps/$unit.service" > "/etc/systemd/system/$unit.service"
 done
 systemctl daemon-reload
-for unit in automaton automaton-dashboard; do
+for unit in automaton automaton-dashboard automaton-lanes; do
   if systemctl is-active --quiet "$unit"; then
     systemctl restart "$unit"
     echo "    restarted $unit"

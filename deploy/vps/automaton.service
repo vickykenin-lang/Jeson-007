@@ -8,6 +8,8 @@ Type=simple
 User=root
 WorkingDirectory=__APP_DIR__
 Environment=HOME=/root
+# Dyson's kill switch (R15): the lane server writes it; the agent and its children read it.
+Environment=AUTOMATON_CONTROL_FILE=/root/.automaton/dyson-control.json
 Environment=NODE_ENV=production
 ExecStart=/usr/bin/env node dist/index.js --run
 Restart=on-failure

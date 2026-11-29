@@ -1,0 +1,18 @@
+[Unit]
+Description=Jeson-007 R15 lane server (Dyson watches through it; localhost only)
+After=automaton.service
+ConditionPathExists=/etc/jeson-007/r15-lanes.env
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=__APP_DIR__
+Environment=HOME=/root
+Environment=AUTOMATON_CONTROL_FILE=/root/.automaton/dyson-control.json
+EnvironmentFile=/etc/jeson-007/r15-lanes.env
+ExecStart=/usr/bin/env node dist/dyson/lane-server.js --host 127.0.0.1 --port 4748
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

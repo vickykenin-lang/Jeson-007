@@ -36,6 +36,7 @@ import { prettySink } from "./observability/pretty-sink.js";
 import { bootstrapTopup } from "./conway/topup.js";
 import { randomUUID } from "crypto";
 import { resumeLocalChildren, stopAllChildren } from "./trading/children.js";
+import { readControl } from "./dyson/control.js";
 import { keccak256, toHex } from "viem";
 
 const logger = createLogger("main");
@@ -432,8 +433,25 @@ async function run(): Promise<void> {
   // The automaton alternates between running and sleeping.
   // The heartbeat can wake it up.
 
+  let lastControlMode = "running";
   while (true) {
     try {
+      // Dyson's kill switch: while the Founder has R15 stopped or paused, take no turns.
+      const control = readControl();
+      if (control.mode !== "running") {
+        if (lastControlMode !== control.mode) {
+          logger.info(`[${new Date().toISOString()}] [CONTROL] ${control.mode} by the Founder through Dyson.`);
+          db.setAgentState("sleeping");
+        }
+        lastControlMode = control.mode;
+        await sleep(30_000);
+        continue;
+      }
+      if (lastControlMode !== "running") {
+        logger.info(`[${new Date().toISOString()}] [CONTROL] resumed by the Founder through Dyson.`);
+        lastControlMode = "running";
+      }
+
       // Reload skills (may have changed since last loop)
       try {
         skills = loadSkills(skillsDir, db);

@@ -69,6 +69,7 @@ import { createTradingTools, refreshPaperAccount } from "../trading/tools.js";
 import { selectTradingModeTools } from "../trading/tool-allowlist.js";
 import { getTradingSurvivalTier } from "../trading/risk.js";
 import { isMarketOpen } from "../trading/market-data.js";
+import { readControl } from "../dyson/control.js";
 import { isModelUsableStandalone, prepareStandaloneModels } from "../inference/standalone.js";
 import type { TradingConfig } from "../trading/types.js";
 
@@ -443,6 +444,17 @@ export async function runAgentLoop(
     let turnPersisted = false;
 
     try {
+      // Dyson's kill switch (R15 control lane): STOP / PAUSE from the Founder halts every turn.
+      const control = readControl();
+      if (control.mode !== "running") {
+        log(config, `[CONTROL] ${control.mode} by the Founder through Dyson. No turns until he resumes.`);
+        if (claimedMessages.length > 0) resetInboxToReceived(db.raw, claimedMessages.map((m) => m.id));
+        db.setAgentState("sleeping");
+        onStateChange?.("sleeping");
+        running = false;
+        break;
+      }
+
       // Check if we should be sleeping
       const sleepUntil = db.getKV("sleep_until");
       if (sleepUntil && new Date(sleepUntil) > new Date()) {
@@ -990,6 +1002,7 @@ export async function runAgentLoop(
     } catch (err: any) {
       consecutiveErrors++;
       log(config, `[ERROR] Turn failed: ${err.message}`);
+      recordTurnFailure(db);
 
       // Retry with the same input (wakeup prompt, system notice). Inbox messages
       // are re-claimed from the inbox below, so they are not restored here.
@@ -1165,6 +1178,18 @@ async function getAgentFinancialState(
       tampered: snapshot.tampered,
     },
   };
+}
+
+/** Times of recent failed turns (kv "turn_failures", newest last), read by R15's health lane. */
+function recordTurnFailure(db: AutomatonDatabase): void {
+  try {
+    const prev = JSON.parse(db.getKV("turn_failures") || "[]");
+    const list: string[] = Array.isArray(prev) ? prev.filter((t) => typeof t === "string") : [];
+    list.push(new Date().toISOString());
+    db.setKV("turn_failures", JSON.stringify(list.slice(-50)));
+  } catch {
+    db.setKV("turn_failures", JSON.stringify([new Date().toISOString()]));
+  }
 }
 
 function log(_config: AutomatonConfig, message: string): void {

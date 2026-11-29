@@ -19,6 +19,7 @@ import {
 } from "./ledger.js";
 import { getPriceProvider, isMarketOpen, normalizeSymbol } from "./market-data.js";
 import { isChildProcessRunning, listChildRows, readChildStatus, spawnLocalChild } from "./children.js";
+import { readControl } from "../dyson/control.js";
 import { checkOrderRisk } from "./risk.js";
 import {
   resolveTradingConfig,
@@ -115,6 +116,11 @@ async function executeMarketOrder(
   const cfg = cfgOf(ctx);
   const db = ctx.db.raw;
   ensurePaperSchema(db, cfg);
+
+  const control = readControl();
+  if (control.mode !== "running") {
+    return `Blocked: R15 is ${control.mode} by the Founder through Dyson. No orders until he resumes.`;
+  }
 
   if (cfg.enforceMarketHours && !isMarketOpen(cfg.market)) {
     return `Blocked: ${cfg.market} market is closed. Orders fill only during regular hours.`;
