@@ -903,6 +903,16 @@ export async function runAgentLoop(
       const sleepTool = turn.toolCalls.find((tc) => tc.name === "sleep");
       if (sleepTool && !sleepTool.error) {
         log(config, "[SLEEP] Agent chose to sleep.");
+        // Market closed: nothing can be traded, and every wake costs LLM quota (free tiers
+        // run out within hours at one-minute naps). Sleep at least the closed-market interval.
+        if (tradingCfg && !isMarketOpen(tradingCfg.market)) {
+          const minUntil = Date.now() + tradingCfg.idleSleepClosedSeconds * 1000;
+          const chosen = new Date(db.getKV("sleep_until") ?? 0).getTime();
+          if (!(chosen >= minUntil)) {
+            db.setKV("sleep_until", new Date(minUntil).toISOString());
+            log(config, `[SLEEP] Market closed: sleep extended to ${tradingCfg.idleSleepClosedSeconds}s minimum.`);
+          }
+        }
         db.setAgentState("sleeping");
         onStateChange?.("sleeping");
         running = false;

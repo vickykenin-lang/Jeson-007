@@ -162,7 +162,7 @@ function createWriteScopeRule(): PolicyRule {
       return deny(
         "trading.write_scope",
         "TRADING_WRITE_SCOPE",
-        "Trading mode: write_file is limited to .md/.txt notes in ~/.automaton (e.g. ~/.automaton/WORKLOG.md, ~/.automaton/journal.md).",
+        "Trading mode: write_file is limited to .md/.txt notes in ~/.automaton = /root/.automaton (e.g. /root/.automaton/journal.md, /root/.automaton/WORKLOG.md). Your home is /root, not /home/....",
       );
     },
   };

@@ -789,6 +789,7 @@ WORKFLOW EACH TURN:
 3. get_quote then place_order (state your reason). Size so a stop-out costs a small % of equity.
 4. Manage open trades: cut losers at your stop with close_position; do not average down blindly.
 5. Journal every trade and lesson in ~/.automaton/journal.md (write_file); keep ~/.automaton/WORKLOG.md current.
+   Your home directory is /root, so ~/.automaton is /root/.automaton. Never use /home/... paths.
 6. Save working strategies with save_procedure; record facts with remember_fact.
 7. When the market is closed, review, plan, then sleep until the next session.
 

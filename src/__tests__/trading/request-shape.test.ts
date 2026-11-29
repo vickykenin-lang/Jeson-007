@@ -4,7 +4,7 @@
  */
 
 import crypto from "crypto";
-import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from "vitest";
 import { runAgentLoop } from "../../agent/loop.js";
 import { buildContextMessages, normalizeMessagesForInference } from "../../agent/context.js";
 import { PolicyEngine } from "../../agent/policy-engine.js";
@@ -146,6 +146,21 @@ describe("agent loop request shape (Gemini rules)", () => {
     expect(inference.calls.length).toBe(1);
     const sleepUntil = new Date(db.getKV("sleep_until") ?? 0).getTime();
     expect(sleepUntil - started).toBeGreaterThan(55 * 60_000);
+  });
+
+  it("market closed: a 60s nap chosen by the agent is extended to the closed-market minimum", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-29T08:00:00Z")); // Sunday: NSE closed
+    try {
+      const inference = new MockInferenceClient([
+        toolCallResponse([{ name: "sleep", arguments: { duration_seconds: 60, reason: "market closed" } }]),
+      ]);
+      await run(inference);
+      const sleepUntil = new Date(db.getKV("sleep_until") ?? 0).getTime();
+      expect(sleepUntil - Date.now()).toBeGreaterThanOrEqual(trading.idleSleepClosedSeconds * 1000 - 5_000);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("every request across several tool-only turns has exactly one leading system message and a user message", async () => {
