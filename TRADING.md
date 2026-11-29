@@ -95,6 +95,45 @@ Tiers are based on equity as a % of starting capital.
 | above 10% | critical | cheaper model |
 | 10% or less | dead | agent loop stops |
 
+### Daily rent (living cost)
+
+Upstream, every LLM call costs credits, so doing nothing slowly kills the
+agent. With a free LLM that pressure is gone, so trading mode charges rent:
+`dailyRentPct` of starting capital (default 0.1% = INR 100/day on 1,00,000)
+is taken from cash once per calendar day, weekends included. Days slept
+through are charged on the next wake (at most 31 at once). Rent is a sealed
+ledger entry (`paper_charges`), is not counted against the daily loss
+limit, and shows in `get_portfolio` and on the dashboard. Set
+`"dailyRentPct": 0` to turn it off.
+
+## Replication (child traders)
+
+`spawn_child` creates a child trader **on the same machine** (upstream uses a
+new Conway sandbox, which needs a Conway key). The child is a second runtime
+process with its own `HOME` (`~/automaton-children/<name>`), so it has its
+own config, wallet, `state.db`, paper ledger and seal key, memory and soul.
+
+- **Capital** comes out of the parent's cash at spawn time and never comes
+  back: at least `minChildCapitalPct` of the parent's starting capital
+  (default 10%), at most `maxChildCapitalPct` of its equity (default 30%).
+  It is a sealed `child_funding` charge, not a trading loss.
+- **Strategy:** the parent gives it a genesis prompt (its mission and
+  strategy). Same models and LLM key as the parent.
+- **Limits:** at most `maxChildren` alive at once (default 2, set for a 1 GB
+  VM). Children get `maxChildren: 0`, so they cannot spawn. A spawn is also
+  refused when free RAM + swap is under 350 MB. Rate limit: 3 spawns a day.
+- **Life and death:** a child pays rent and dies like its parent (equity at
+  or below the critical threshold). A dead child exits and is not restarted;
+  a crashed one is restarted (at most 5 times an hour).
+- **Supervision:** children run inside the parent's `automaton` service.
+  `systemctl stop automaton` stops the whole family; on start the parent
+  relaunches its living children. Their logs appear in
+  `journalctl -u automaton` prefixed with `[child:<name>]`.
+- `list_children` and the dashboard's "Child traders" panel show each
+  child's equity, tier and last turn.
+- **Shared resources:** children share the machine's memory and the same
+  free LLM quota as the parent.
+
 ## Leverage and risk rules
 
 These rules live in `src/agent/policy-rules/trading.ts`, with the checks in
@@ -123,6 +162,7 @@ These rules live in `src/agent/policy-rules/trading.ts`, with the checks in
 - `get_quote`, `get_candles`
 - `place_order` (market orders only), `close_position`
 - `get_portfolio`, `get_trade_history`
+- replication: `spawn_child` (local child trader), `list_children`
 
 **Kept built-in tools:**
 - research: `exec` (shell in the sandbox: curl, python, pip ...),
@@ -137,7 +177,8 @@ These rules live in `src/agent/policy-rules/trading.ts`, with the checks in
 
 **Removed:** credit transfers and top-ups, `delete_sandbox`, ports, domains,
 git tools, the package/skill/MCP install tools, self-editing code, upstream
-pulls, genesis edits, heartbeat edits, child agents, the agent registry and
+pulls, genesis edits, heartbeat edits, Conway-sandbox child agents (`fund_child`
+etc.; local children use `spawn_child` above), the agent registry and
 the orchestrator. These either move real money or change the agent itself.
 Previously installed tools are not loaded. (The agent can still `pip install`
 or `npm install` inside its sandbox through `exec` for research.)

@@ -1141,7 +1141,10 @@ async function getAgentFinancialState(
 ): Promise<FinancialState> {
   const base = await getFinancialState(conway, address, db, chainType);
   if (!tradingCfg) return base;
-  const { snapshot, liquidations, quoteErrors } = await refreshPaperAccount(db.raw, tradingCfg);
+  const { snapshot, liquidations, quoteErrors, rentCharged } = await refreshPaperAccount(db.raw, tradingCfg);
+  if (rentCharged > 0) {
+    logger.info(`[RENT] Charged ${tradingCfg.currency} ${rentCharged.toFixed(2)} daily rent. Equity now ${snapshot.equity.toFixed(2)}.`);
+  }
   if (liquidations.length > 0) {
     logger.warn(`[TRADING] Margin call: ${liquidations.length} position(s) force-closed.`);
   }

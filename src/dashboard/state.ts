@@ -8,6 +8,7 @@
 
 import fs from "fs";
 import type BetterSqlite3 from "better-sqlite3";
+import { listChildRows, readChildStatus } from "../trading/children.js";
 import { verifyLedgerSealReadOnly } from "../trading/ledger.js";
 import { isMarketOpen } from "../trading/market-data.js";
 import { getTradingSurvivalTier } from "../trading/risk.js";
@@ -46,7 +47,21 @@ export interface DashboardState {
     tier: string;
     seal: "ok" | "tampered" | "no_key" | "no_ledger";
     marginCallAt: number;
+    rentPaid: number;
+    rentPerDay: number;
+    childFunding: number;
   };
+  children: {
+    name: string;
+    status: string;
+    capital: number;
+    equity: number | null;
+    returnPct: number | null;
+    tier: string | null;
+    agentState: string | null;
+    lastTurnAt: string | null;
+    turnCount: number;
+  }[];
   positions: {
     symbol: string;
     quantity: number;
@@ -76,6 +91,12 @@ export interface DashboardState {
   }[];
   denials: { time: string; tool: string; reason: string }[];
   journal: string | null;
+}
+
+function chargeTotal(db: DB, kind: string): number {
+  if (!hasTable(db, "paper_charges")) return 0;
+  const row = db.prepare("SELECT COALESCE(SUM(amount), 0) AS t FROM paper_charges WHERE kind = ?").get(kind) as { t: number };
+  return row?.t ?? 0;
 }
 
 function hasTable(db: DB, name: string): boolean {
@@ -165,6 +186,9 @@ export function buildDashboardState(
         tier: cfg ? getTradingSurvivalTier(equity, a.starting_capital, cfg, seal === "tampered") : "n/a",
         seal,
         marginCallAt: cfg ? (cfg.maintenanceMarginPct / 100) * gross : 0,
+        rentPaid: chargeTotal(db, "rent"),
+        rentPerDay: cfg ? (a.starting_capital * cfg.dailyRentPct) / 100 : 0,
+        childFunding: chargeTotal(db, "child_funding"),
       };
     }
   }
@@ -244,6 +268,20 @@ export function buildDashboardState(
       dailyLossLimitPct: cfg?.dailyLossLimitPct ?? 0,
     },
     account,
+    children: listChildRows(db).map((row) => {
+      const c = readChildStatus(row);
+      return {
+        name: c.name,
+        status: c.status,
+        capital: c.capital,
+        equity: c.equity,
+        returnPct: c.equity !== null && c.startingCapital ? (c.equity / c.startingCapital - 1) * 100 : null,
+        tier: c.tier,
+        agentState: c.agentState,
+        lastTurnAt: c.lastTurnAt,
+        turnCount: c.turnCount,
+      };
+    }),
     positions,
     fills,
     equityHistory,

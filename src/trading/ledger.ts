@@ -22,6 +22,7 @@ import { getAutomatonDir } from "../identity/wallet.js";
 import { marketDate } from "./market-data.js";
 import type {
   AccountSnapshot,
+  ChargeKind,
   Fill,
   OrderSide,
   Position,
@@ -94,8 +95,17 @@ function ledgerDigest(db: DB): string {
   const fills = db.prepare("SELECT * FROM paper_fills ORDER BY id").all();
   const quotes = db.prepare("SELECT * FROM paper_quotes ORDER BY symbol").all();
   const flag = db.prepare("SELECT tampered, tampered_at FROM paper_seal WHERE id = 1").get() ?? null;
-  const canonical = JSON.stringify({ acct, positions, fills, quotes, flag });
+  const charges = hasChargesTable(db) ? db.prepare("SELECT * FROM paper_charges ORDER BY id").all() : [];
+  // Charges are only part of the canonical form once there are some, so ledgers
+  // sealed before rent existed keep the same digest (no false "tampered").
+  const canonical = JSON.stringify(
+    charges.length > 0 ? { acct, positions, fills, quotes, flag, charges } : { acct, positions, fills, quotes, flag },
+  );
   return crypto.createHmac("sha256", getSealKey()).update(canonical).digest("hex");
+}
+
+function hasChargesTable(db: DB): boolean {
+  return Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'paper_charges'").get());
 }
 
 function reseal(db: DB): void {
@@ -209,6 +219,15 @@ export function ensurePaperSchema(db: DB, cfg: TradingConfig): void {
       equity REAL NOT NULL,
       leverage REAL NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS paper_charges (
+      id TEXT PRIMARY KEY,
+      time TEXT NOT NULL,
+      day TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      amount REAL NOT NULL,
+      note TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_paper_charges_kind_day ON paper_charges(kind, day);
     CREATE TABLE IF NOT EXISTS paper_seal (
       id INTEGER PRIMARY KEY CHECK (id = 1),
       seal TEXT NOT NULL,
@@ -305,6 +324,7 @@ function snapshotInTx(db: DB, cfg: TradingConfig, now: Date): AccountSnapshot {
     reseal(db);
   }
 
+  const chargeTotals = readChargeTotals(db);
   return {
     cash: acct.cash,
     positions,
@@ -317,7 +337,95 @@ function snapshotInTx(db: DB, cfg: TradingConfig, now: Date): AccountSnapshot {
     dayPnl: totals.equity - dayStart,
     realizedPnl: acct.realized_pnl,
     tampered,
+    rentPaid: chargeTotals.rent,
+    childFunding: chargeTotals.child_funding,
   };
+}
+
+function readChargeTotals(db: DB): Record<ChargeKind, number> {
+  const out: Record<ChargeKind, number> = { rent: 0, child_funding: 0 };
+  if (!hasChargesTable(db)) return out;
+  const rows = db.prepare("SELECT kind, SUM(amount) AS total FROM paper_charges GROUP BY kind").all() as {
+    kind: string;
+    total: number;
+  }[];
+  for (const r of rows) if (r.kind === "rent" || r.kind === "child_funding") out[r.kind] = r.total ?? 0;
+  return out;
+}
+
+/**
+ * Take money out of the account (rent, funding a child). Reduces cash, so
+ * equity; may push cash negative like any margin debit. Atomic and sealed.
+ */
+export function applyCharge(
+  db: DB,
+  params: { kind: ChargeKind; amount: number; note: string; day: string; time?: string },
+): void {
+  if (!(params.amount > 0) || !Number.isFinite(params.amount)) throw new Error("charge amount must be > 0");
+  db.transaction(() => {
+    if (verifySeal(db)) throw new Error("LEDGER_TAMPERED: the paper ledger was modified outside the runtime.");
+    applyChargeInTx(db, params);
+    reseal(db);
+  })();
+}
+
+function applyChargeInTx(
+  db: DB,
+  params: { kind: ChargeKind; amount: number; note: string; day: string; time?: string },
+): void {
+  // A charge is a transfer out, not a trading loss: lower today's baseline too, so it
+  // does not count against the daily loss limit (funding a child can be 30% of equity).
+  db.prepare(
+    "UPDATE paper_account SET cash = cash - ?, day_start_equity = CASE WHEN day_start_equity IS NULL THEN NULL ELSE day_start_equity - ? END WHERE id = 1",
+  ).run(params.amount, params.amount);
+  db.prepare("INSERT INTO paper_charges (id, time, day, kind, amount, note) VALUES (?, ?, ?, ?, ?, ?)").run(
+    ulid(),
+    params.time ?? new Date().toISOString(),
+    params.day,
+    params.kind,
+    params.amount,
+    params.note,
+  );
+}
+
+/** Calendar days after `from` up to and including `to` (YYYY-MM-DD strings). */
+function daysAfter(from: string, to: string, max: number): string[] {
+  const out: string[] = [];
+  const d = new Date(`${from}T00:00:00Z`);
+  const end = new Date(`${to}T00:00:00Z`).getTime();
+  while (out.length < max) {
+    d.setUTCDate(d.getUTCDate() + 1);
+    if (d.getTime() > end) break;
+    out.push(d.toISOString().slice(0, 10));
+  }
+  return out;
+}
+
+/** Most days of rent charged at once after a long sleep or downtime. */
+const MAX_RENT_CATCH_UP_DAYS = 31;
+
+/**
+ * Charge daily rent for every calendar day (market timezone) not yet paid,
+ * including days the automaton slept through. The first charge is for today.
+ * Returns the amount charged now.
+ */
+export function applyDailyRent(db: DB, cfg: TradingConfig, now: Date = new Date()): number {
+  if (!(cfg.dailyRentPct > 0)) return 0;
+  return db.transaction((): number => {
+    if (verifySeal(db)) return 0;
+    const acct = readAccount(db);
+    const perDay = (acct.starting_capital * cfg.dailyRentPct) / 100;
+    if (!(perDay > 0)) return 0;
+    const today = marketDate(cfg.market, now);
+    const last = db.prepare("SELECT MAX(day) AS day FROM paper_charges WHERE kind = 'rent'").get() as { day: string | null };
+    const due = last?.day ? daysAfter(last.day, today, MAX_RENT_CATCH_UP_DAYS) : [today];
+    if (due.length === 0) return 0;
+    for (const day of due) {
+      applyChargeInTx(db, { kind: "rent", amount: perDay, note: `daily rent ${cfg.dailyRentPct}% of starting capital`, day, time: now.toISOString() });
+    }
+    reseal(db);
+    return perDay * due.length;
+  })();
 }
 
 /** Cache a quote (used by pre-trade policy checks) and re-mark any open position. */

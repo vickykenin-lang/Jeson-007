@@ -86,6 +86,8 @@ const PROTECTED_FILES: readonly string[] = Object.freeze([
   "trading/risk.js",
   "trading/tools.ts",
   "trading/tools.js",
+  "trading/children.ts",
+  "trading/children.js",
   "trading/types.ts",
   "trading/types.js",
   "trading/market-data.ts",

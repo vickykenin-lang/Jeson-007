@@ -140,8 +140,8 @@ function createOrderRateRule(cfg: TradingConfig, now: () => Date): PolicyRule {
 }
 
 /** Notes only: .md / .txt files inside ~/.automaton. No code, no DB, no config. */
-/** Mirrors write_file's SANDBOX_HOME ("/root") so both resolve paths identically. */
-export function isAllowedTradingNotePath(filePath: string, home = "/root"): boolean {
+/** Mirrors write_file's SANDBOX_HOME ($HOME, normally /root) so both resolve paths identically. */
+export function isAllowedTradingNotePath(filePath: string, home = process.env.HOME || "/root"): boolean {
   const expanded = filePath.startsWith("~") ? path.join(home, filePath.slice(1)) : filePath;
   const resolved = path.resolve(home, expanded);
   const root = path.join(home, ".automaton");
@@ -162,7 +162,7 @@ function createWriteScopeRule(): PolicyRule {
       return deny(
         "trading.write_scope",
         "TRADING_WRITE_SCOPE",
-        "Trading mode: write_file is limited to .md/.txt notes in ~/.automaton = /root/.automaton (e.g. /root/.automaton/journal.md, /root/.automaton/WORKLOG.md). Your home is /root, not /home/....",
+        `Trading mode: write_file is limited to .md/.txt notes in ~/.automaton = ${process.env.HOME || "/root"}/.automaton (e.g. ${process.env.HOME || "/root"}/.automaton/journal.md). Your home is ${process.env.HOME || "/root"}; never use /home/... paths.`,
       );
     },
   };

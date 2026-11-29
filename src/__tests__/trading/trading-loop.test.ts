@@ -26,7 +26,7 @@ afterAll(() => setLedgerSealKey(null));
 
 describe("agent loop in trading mode", () => {
   let db: AutomatonDatabase;
-  const trading = resolveTradingConfig({ enabled: true, enforceMarketHours: false });
+  const trading = resolveTradingConfig({ enabled: true, enforceMarketHours: false, dailyRentPct: 0 }); // rent: see rent-children.test.ts
 
   beforeEach(() => {
     db = createTestDb();
@@ -66,7 +66,8 @@ describe("agent loop in trading mode", () => {
     expect(toolNames).toContain("exec");
     expect(toolNames).toContain("create_sandbox");
     expect(toolNames).not.toContain("transfer_credits");
-    expect(toolNames).not.toContain("spawn_child");
+    expect(toolNames).not.toContain("fund_child");
+    expect(toolNames.filter((n: string) => n === "spawn_child")).toHaveLength(1); // the local paper one
 
     const system = first.messages.find((m) => m.role === "system")?.content ?? "";
     expect(system).toContain("<trading_mode>");

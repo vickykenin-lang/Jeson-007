@@ -369,9 +369,16 @@ describe("trading-mode tool set", () => {
     for (const n of ["exec", "create_sandbox", "list_sandboxes"]) expect(names.has(n), n).toBe(true);
   });
 
-  it("removes money movement, self-modification and replication", () => {
+  it("replicates only through the local paper spawn_child (no Conway sandbox, no credit funding)", () => {
+    const spawns = selected.filter((t) => t.name === "spawn_child");
+    expect(spawns).toHaveLength(1);
+    expect(spawns[0].description).toContain("on this machine");
+    expect(names.has("list_children")).toBe(true);
+  });
+
+  it("removes money movement and self-modification", () => {
     for (const n of [
-      "transfer_credits", "topup_credits", "spawn_child", "fund_child", "edit_own_file",
+      "transfer_credits", "topup_credits", "fund_child", "edit_own_file",
       "install_npm_package", "install_mcp_server", "install_skill", "pull_upstream", "git_push",
       "register_domain", "expose_port", "delete_sandbox", "update_genesis_prompt", "create_goal",
       "modify_heartbeat",

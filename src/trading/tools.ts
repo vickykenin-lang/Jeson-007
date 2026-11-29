@@ -7,6 +7,7 @@
 
 import type { AutomatonTool, ToolContext } from "../types.js";
 import {
+  applyDailyRent,
   applyFill,
   enforceMarginCall,
   ensurePaperSchema,
@@ -17,6 +18,7 @@ import {
   recordQuote,
 } from "./ledger.js";
 import { getPriceProvider, isMarketOpen, normalizeSymbol } from "./market-data.js";
+import { isChildProcessRunning, listChildRows, readChildStatus, spawnLocalChild } from "./children.js";
 import { checkOrderRisk } from "./risk.js";
 import {
   resolveTradingConfig,
@@ -45,6 +47,10 @@ export function formatSnapshot(s: AccountSnapshot, cfg: TradingConfig): string {
     `Buying power (equity × max leverage): ${money(Math.max(0, s.equity) * cfg.maxLeverage, cfg)}`,
     `Today P&L: ${money(s.dayPnl, cfg)} | Realized P&L (net of fees): ${money(s.realizedPnl, cfg)}`,
     `Margin call below: equity < ${cfg.maintenanceMarginPct}% of gross exposure (${money((cfg.maintenanceMarginPct / 100) * s.grossExposure, cfg)})`,
+    ...(cfg.dailyRentPct > 0
+      ? [`Living cost: rent ${money((s.startingCapital * cfg.dailyRentPct) / 100, cfg)} per day, charged from cash (paid so far: ${money(s.rentPaid ?? 0, cfg)})`]
+      : []),
+    ...((s.childFunding ?? 0) > 0 ? [`Capital given to child traders: ${money(s.childFunding ?? 0, cfg)}`] : []),
   ];
   if (s.positions.length === 0) {
     lines.push("Positions: none");
@@ -71,8 +77,9 @@ function formatFill(f: Fill, cfg: TradingConfig): string {
 export async function refreshPaperAccount(
   db: ToolContext["db"]["raw"],
   cfg: TradingConfig,
-): Promise<{ snapshot: AccountSnapshot; liquidations: Fill[]; quoteErrors: string[] }> {
+): Promise<{ snapshot: AccountSnapshot; liquidations: Fill[]; quoteErrors: string[]; rentCharged: number }> {
   ensurePaperSchema(db, cfg);
+  const rentCharged = applyDailyRent(db, cfg);
   const provider = getPriceProvider();
   const quoteErrors: string[] = [];
   for (const p of getSnapshot(db, cfg).positions) {
@@ -85,7 +92,7 @@ export async function refreshPaperAccount(
   const liquidations = enforceMarginCall(db, cfg);
   const snapshot = getSnapshot(db, cfg);
   recordEquitySample(db, snapshot.equity, snapshot.leverage);
-  return { snapshot, liquidations, quoteErrors };
+  return { snapshot, liquidations, quoteErrors, rentCharged };
 }
 
 function parseOrderArgs(args: Record<string, unknown>): { symbol: string; side: OrderSide; quantity: number } | string {
@@ -257,6 +264,61 @@ export function createTradingTools(): AutomatonTool[] {
         out.push(`Market ${cfg.market}: ${isMarketOpen(cfg.market) ? "OPEN" : "CLOSED"}`);
         if (quoteErrors.length > 0) out.push(`Price refresh failed for: ${quoteErrors.join("; ")}`);
         return out.join("\n");
+      },
+    },
+    {
+      name: "spawn_child",
+      description:
+        "Replicate: create a child trader on this machine with its own paper account, wallet and memory, " +
+        "running the strategy you describe. Its capital is taken from your cash now and never comes back.",
+      category: "replication",
+      riskLevel: "dangerous",
+      parameters: {
+        type: "object",
+        properties: {
+          name: { type: "string", description: "3-32 chars: lowercase letters, digits, dashes (e.g. momentum-1)" },
+          genesis_prompt: {
+            type: "string",
+            description: "The child's mission and trading strategy, different from yours (20-4000 chars)",
+          },
+          capital: { type: "number", description: "Paper capital to give the child, in your account currency" },
+        },
+        required: ["name", "genesis_prompt", "capital"],
+      },
+      execute: async (args, ctx) => {
+        const cfg = cfgOf(ctx);
+        ensurePaperSchema(ctx.db.raw, cfg);
+        return spawnLocalChild(ctx.db.raw, cfg, {
+          name: String(args.name ?? ""),
+          genesisPrompt: String(args.genesis_prompt ?? ""),
+          capital: Number(args.capital),
+          parentAddress: ctx.identity.address,
+          parentName: ctx.config.name,
+        });
+      },
+    },
+    {
+      name: "list_children",
+      description: "Show your child traders: status, equity, survival tier and last activity.",
+      category: "replication",
+      riskLevel: "safe",
+      parameters: { type: "object", properties: {} },
+      execute: async (_args, ctx) => {
+        const cfg = cfgOf(ctx);
+        const rows = listChildRows(ctx.db.raw);
+        if (rows.length === 0) {
+          return cfg.maxChildren > 0
+            ? `No children yet. You may have up to ${cfg.maxChildren} alive (spawn_child).`
+            : "No children. This automaton may not spawn.";
+        }
+        return rows
+          .map((r) => {
+            const c = readChildStatus(r);
+            const eq = c.equity !== null ? money(c.equity, cfg) : "unknown";
+            const ret = c.equity !== null && c.startingCapital ? ` (${((c.equity / c.startingCapital - 1) * 100).toFixed(2)}%)` : "";
+            return `${c.name}: ${c.status}${isChildProcessRunning(c.name) ? "" : c.status === "running" ? " (process not up yet)" : ""} | equity ${eq}${ret} of ${money(c.capital, cfg)} given | tier ${c.tier ?? "?"} | agent ${c.agentState ?? "?"} | ${c.turnCount} turns, last ${c.lastTurnAt ?? "never"}${c.lastError ? ` | last error: ${c.lastError}` : ""}`;
+          })
+          .join("\n");
       },
     },
     {

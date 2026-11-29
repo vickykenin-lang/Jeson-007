@@ -35,6 +35,7 @@ import { createLogger, setGlobalLogLevel, StructuredLogger } from "./observabili
 import { prettySink } from "./observability/pretty-sink.js";
 import { bootstrapTopup } from "./conway/topup.js";
 import { randomUUID } from "crypto";
+import { resumeLocalChildren, stopAllChildren } from "./trading/children.js";
 import { keccak256, toHex } from "viem";
 
 const logger = createLogger("main");
@@ -404,9 +405,20 @@ async function run(): Promise<void> {
   heartbeat.start();
   logger.info(`[${new Date().toISOString()}] Heartbeat daemon started.`);
 
+  // Paper trading: relaunch living child traders (they run inside this service).
+  if (config.trading?.enabled) {
+    try {
+      const resumed = resumeLocalChildren(db.raw);
+      if (resumed > 0) logger.info(`[CHILDREN] Relaunched ${resumed} child trader(s).`);
+    } catch (err: any) {
+      logger.error(`[CHILDREN] Could not relaunch children: ${err?.message ?? err}`);
+    }
+  }
+
   // Handle graceful shutdown
   const shutdown = () => {
     logger.info(`[${new Date().toISOString()}] Shutting down...`);
+    stopAllChildren();
     heartbeat.stop();
     db.setAgentState("sleeping");
     db.close();
@@ -455,6 +467,13 @@ async function run(): Promise<void> {
       const state = db.getAgentState();
 
       if (state === "dead") {
+        if (config.trading?.enabled && config.parentAddress) {
+          // A child trader cannot be refunded: exit so its parent stops supervising it.
+          logger.info(`[${new Date().toISOString()}] Child trader is dead. Exiting.`);
+          heartbeat.stop();
+          db.close();
+          process.exit(0);
+        }
         logger.info(`[${new Date().toISOString()}] Automaton is dead. Heartbeat will continue.`);
         // In dead state, we just wait for funding
         // The heartbeat will keep checking and broadcasting distress

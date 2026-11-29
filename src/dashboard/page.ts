@@ -90,6 +90,7 @@ export const DASHBOARD_HTML = `<!doctype html>
     <section class="panel"><h2>Open positions</h2><div class="scroll" id="positions"></div></section>
     <section class="panel"><h2>Recent trades</h2><div class="scroll" id="fills"></div></section>
   </div>
+  <section class="panel" id="childrenPanel" style="display:none"><h2>Child traders</h2><div class="scroll" id="children"></div></section>
   <div class="grid2">
     <section class="panel"><h2>What it is doing</h2><div class="feed" id="activity"></div></section>
     <div style="display:grid;gap:16px;align-content:start">
@@ -227,7 +228,24 @@ export const DASHBOARD_HTML = `<!doctype html>
       k.appendChild(kpi("Leverage", a.leverage == null ? "∞" : a.leverage.toFixed(2) + "x", "max " + s.trading.maxLeverage + "x · margin call if equity < " + money(a.marginCallAt), "", { bar: levPct, hot: levPct > 80 }));
       k.appendChild(kpi("Cash", money(a.cash), (a.cash < 0 ? "negative = margin borrowed · " : "") + "exposure " + money(a.grossExposure), a.cash < 0 ? "down" : ""));
       k.appendChild(kpi("Realized P&L", signed(a.realizedPnl), "net of fees", tone(a.realizedPnl)));
+      if (a.rentPerDay > 0 || a.childFunding > 0) {
+        k.appendChild(kpi("Living cost", money(a.rentPaid), "rent " + money(a.rentPerDay) + "/day" + (a.childFunding > 0 ? " · given to children " + money(a.childFunding) : ""), a.rentPaid > 0 ? "down" : ""));
+      }
     }
+
+    var cp = document.getElementById("childrenPanel");
+    var kids = s.children || [];
+    cp.style.display = kids.length ? "" : "none";
+    document.getElementById("children").replaceChildren(table([
+      { h: "Name", v: function (c) { return c.name; } },
+      { h: "Status", v: function (c) { return c.status + (c.agentState ? " · " + c.agentState : ""); }, cls: function (c) { return c.status === "dead" || c.status === "failed" ? "down" : ""; } },
+      { h: "Tier", v: function (c) { return c.tier || "-"; } },
+      { h: "Equity", r: 1, v: function (c) { return c.equity == null ? "-" : num(c.equity); } },
+      { h: "Return", r: 1, v: function (c) { return c.returnPct == null ? "-" : pct(c.returnPct); }, cls: function (c) { return tone(c.returnPct || 0); } },
+      { h: "Given", r: 1, v: function (c) { return num(c.capital); } },
+      { h: "Turns", r: 1, v: function (c) { return String(c.turnCount); } },
+      { h: "Last turn", v: function (c) { return c.lastTurnAt ? ago(c.lastTurnAt) : "never"; } }
+    ], kids));
 
     chart(s.equityHistory, a ? a.startingCapital : 0);
 

@@ -62,6 +62,22 @@ export interface TradingConfig {
   sandboxMaxMemoryMb: number;
   sandboxMaxDiskGb: number;
 
+  // ── Living cost ──
+  /**
+   * Rent charged from cash once per calendar day, as % of starting capital.
+   * Without it a free LLM makes idling cost nothing; with it, doing nothing
+   * slowly kills the automaton, as compute costs do upstream. 0 = off.
+   */
+  dailyRentPct: number;
+
+  // ── Replication (local child traders on the same machine) ──
+  /** Max child traders alive at once. 0 = this automaton may not spawn (children get 0). */
+  maxChildren: number;
+  /** Smallest capital a child may get, as % of this automaton's starting capital. */
+  minChildCapitalPct: number;
+  /** Largest capital a child may get, as % of current equity. */
+  maxChildCapitalPct: number;
+
   // ── Survival tiers (equity as % of starting capital) ──
   tierThresholdsPct: {
     /** At or above this → normal (at or above 100% → high). */
@@ -101,6 +117,12 @@ export const DEFAULT_TRADING_CONFIG: TradingConfig = {
   sandboxMaxMemoryMb: 2048,
   sandboxMaxDiskGb: 20,
 
+  dailyRentPct: 0.1,
+
+  maxChildren: 2,
+  minChildCapitalPct: 10,
+  maxChildCapitalPct: 30,
+
   tierThresholdsPct: {
     normal: 60,
     lowCompute: 30,
@@ -130,6 +152,7 @@ export function resolveTradingConfig(
     "maxOrdersPerHour", "quoteMaxAgeSeconds", "feeBps", "slippageBps",
     "sandboxMaxPerDay", "sandboxMaxVcpu", "sandboxMaxMemoryMb", "sandboxMaxDiskGb",
     "idleSleepOpenSeconds", "idleSleepClosedSeconds",
+    "dailyRentPct", "maxChildren", "minChildCapitalPct", "maxChildCapitalPct",
   ];
   for (const key of numericKeys) {
     const v = merged[key] as unknown;
@@ -182,7 +205,13 @@ export interface AccountSnapshot {
   realizedPnl: number;
   /** Ledger seal broken: edited outside the runtime. The account is dead. */
   tampered: boolean;
+  /** Total daily rent charged so far. */
+  rentPaid?: number;
+  /** Total capital given to child traders. */
+  childFunding?: number;
 }
+
+export type ChargeKind = "rent" | "child_funding";
 
 export interface Fill {
   id: string;
