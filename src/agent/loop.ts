@@ -991,7 +991,7 @@ export async function runAgentLoop(
       // every few minutes only logs errors. Check again in an hour.
       if (isDailyQuotaError(err)) {
         const until = new Date(Date.now() + 60 * 60_000).toISOString();
-        log(config, `[QUOTA] Daily LLM quota exhausted for every configured model. Sleeping until ${until}.`);
+        log(config, `[QUOTA] Daily LLM quota exhausted (all configured models tried). Sleeping until ${until}.`);
         if (claimedMessages.length > 0) resetInboxToReceived(db.raw, claimedMessages.map((m) => m.id));
         db.setKV("sleep_until", until);
         db.setAgentState("sleeping");

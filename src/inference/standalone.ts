@@ -10,6 +10,9 @@
 
 import type { AutomatonConfig, ModelEntry, ModelProvider, ModelStrategyConfig } from "../types.js";
 import type { ModelRegistry } from "./registry.js";
+import { STATIC_MODEL_BASELINE } from "./types.js";
+
+const BASELINE_IDS = new Set(STATIC_MODEL_BASELINE.map((m) => m.modelId));
 
 type Keys = Pick<AutomatonConfig, "openaiApiKey" | "openaiBaseUrl" | "anthropicApiKey" | "ollamaBaseUrl">;
 
@@ -91,7 +94,14 @@ export function prepareStandaloneModels(
     const existing = registry.get(modelId);
     // With a custom OpenAI-compatible endpoint, built-in gpt-* defaults (e.g. gpt-5-mini as the
     // low-tier model) are not served there; only the primary model the creator chose is.
-    if (existing && config.openaiBaseUrl && existing.provider === "openai" && modelId !== strategy.inferenceModel) {
+    // Models this module registered itself (not in the baseline) are the creator's choice and stay.
+    if (
+      existing &&
+      config.openaiBaseUrl &&
+      existing.provider === "openai" &&
+      modelId !== strategy.inferenceModel &&
+      BASELINE_IDS.has(modelId)
+    ) {
       return false;
     }
     if (existing) {

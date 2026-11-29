@@ -134,6 +134,19 @@ describe("standalone model routing", () => {
       expect(result.content).toBe("hi");
     });
 
+    it("fallback still works after a restart on the same database (the VPS case)", async () => {
+      build(); // first start registers both models
+      const router = build(); // restart: initialize() disabled them, prepare must restore both
+      const calls: string[] = [];
+      const result = await router.route(req, async (_m, opts) => {
+        calls.push(opts.model);
+        if (opts.model === "gem-main") throw new Error('Inference error (openai): 429: {"quotaId":"GenerateRequestsPerDayPerProjectPerModel-FreeTier"}');
+        return ok;
+      });
+      expect(calls).toEqual(["gem-main", "gem-lite"]);
+      expect(result.model).toBe("gem-lite");
+    });
+
     it("daily quota 429 on every model → the last error is thrown", async () => {
       await expect(
         build().route(req, async () => {
