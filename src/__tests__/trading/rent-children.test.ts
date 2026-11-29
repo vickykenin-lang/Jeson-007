@@ -23,6 +23,7 @@ import {
   spawnLocalChild,
   type LocalChildRow,
 } from "../../trading/children.js";
+import { formatSnapshot } from "../../trading/tools.js";
 import { resolveTradingConfig } from "../../trading/types.js";
 import type { AutomatonDatabase } from "../../types.js";
 import { createTestDb } from "../mocks.js";
@@ -69,6 +70,20 @@ describe("daily rent", () => {
     applyDailyRent(db.raw, cfg, T0);
     db.raw.exec("DELETE FROM paper_charges");
     expect(getSnapshot(db.raw, cfg).tampered).toBe(true);
+  });
+});
+
+describe("living cost in get_portfolio output", () => {
+  it("formatSnapshot shows daily rent and child funding", () => {
+    const cfg = resolveTradingConfig({ enabled: true });
+    const text = formatSnapshot(
+      { cash: 79_900, positions: [], marketValue: 0, equity: 79_900, grossExposure: 0, leverage: 0, startingCapital: 100_000,
+        dayStartEquity: 79_900, dayPnl: 0, realizedPnl: 0, tampered: false, rentPaid: 100, childFunding: 20_000 },
+      cfg,
+    );
+    expect(text).toContain("Living cost: rent INR 100.00 per day");
+    expect(text).toContain("paid so far: INR 100.00");
+    expect(text).toContain("Capital given to child traders: INR 20,000.00");
   });
 });
 
@@ -153,7 +168,7 @@ describe("spawn_child (local child traders)", () => {
     expect(spawnIt({ name: "Bad Name" })).toMatch(/name must be/);
     expect(spawnIt({ genesisPrompt: "short" })).toMatch(/genesis_prompt/);
     expect(spawnIt({}, resolveTradingConfig({ enabled: true, maxChildren: 0 }))).toMatch(/may not spawn/);
-    expect(spawnIt({}, cfg, 100)).toMatch(/not enough free memory/);
+    expect(spawnIt({}, cfg, 200)).toMatch(/not enough free RAM/);
     // nothing was charged by the blocked attempts
     expect(getSnapshot(db.raw, cfg, T0).cash).toBe(100_000);
 

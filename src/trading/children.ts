@@ -37,8 +37,14 @@ const MAX_GENESIS_CHARS = 4000;
 /** Restarts allowed per child per hour after crashes. */
 const MAX_RESTARTS_PER_HOUR = 5;
 const RESTART_DELAY_MS = 60_000;
-/** Free RAM + swap needed before another runtime process is started. */
-const MIN_FREE_MEMORY_MB = 350;
+/**
+ * Available RAM (not swap) needed before another runtime process (~150 MB) is
+ * started. On a 1 GB VM, counting swap would let children push everything into
+ * swap and slow the parent's trading.
+ */
+const MIN_FREE_MEMORY_MB = 250;
+/** Children are the first candidates for the kernel's OOM killer, before the parent or an SSH/Claude session. */
+const CHILD_OOM_SCORE_ADJ = "500";
 
 export type LocalChildStatus = "running" | "dead" | "failed" | "stopped";
 
@@ -103,12 +109,12 @@ function setStatus(db: DB, name: string, status: LocalChildStatus, lastError?: s
   );
 }
 
-/** MemAvailable + SwapFree in MB (Linux), or null when unknown. */
+/** MemAvailable (RAM only) in MB (Linux), or null when unknown. */
 export function freeMemoryMb(): number | null {
   try {
     const info = fs.readFileSync("/proc/meminfo", "utf-8");
     const kb = (key: string) => Number(info.match(new RegExp(`^${key}:\\s+(\\d+)`, "m"))?.[1] ?? 0);
-    return Math.round((kb("MemAvailable") + kb("SwapFree")) / 1024);
+    return Math.round(kb("MemAvailable") / 1024);
   } catch {
     return null;
   }
@@ -208,6 +214,13 @@ export function launchChild(db: DB, row: LocalChildRow): void {
     stdio: ["ignore", "pipe", "pipe"],
   });
   running.set(row.name, proc);
+  if (proc.pid) {
+    try {
+      fs.writeFileSync(`/proc/${proc.pid}/oom_score_adj`, CHILD_OOM_SCORE_ADJ);
+    } catch {
+      // Not Linux or not permitted: the default OOM scoring applies.
+    }
+  }
   pipeOutput(row.name, proc.stdout);
   pipeOutput(row.name, proc.stderr);
   logger.info(`[CHILD] ${row.name} started (pid ${proc.pid}).`);
@@ -333,7 +346,7 @@ export function spawnLocalChild(
 
   const freeMb = opts.freeMemoryMb !== undefined ? opts.freeMemoryMb : freeMemoryMb();
   if (freeMb !== null && freeMb < MIN_FREE_MEMORY_MB) {
-    return `Blocked: not enough free memory on this machine for another trader (${freeMb} MB free, need ${MIN_FREE_MEMORY_MB} MB).`;
+    return `Blocked: not enough free RAM on this machine for another trader (${freeMb} MB available, need ${MIN_FREE_MEMORY_MB} MB). Try again later, or trade with the capital yourself.`;
   }
 
   const snap = getSnapshot(db, cfg, opts.now);

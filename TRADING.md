@@ -27,7 +27,13 @@ systemctl enable --now automaton automaton-dashboard
 journalctl -u automaton -f                           # live logs
 ```
 
-To update later, run `bash /root/jeson-007/deploy/vps/install.sh` again.
+To update later, run `bash /root/jeson-007/deploy/vps/install.sh` again, or:
+
+```bash
+cd /root/jeson-007 && git pull --ff-only origin trading-mode && pnpm build
+systemctl restart automaton automaton-dashboard   # restart BOTH: an old dashboard
+                                                  # misreads newer ledger entries
+```
 
 `configure-trading.mjs` chooses models from the keys it finds:
 - Anthropic key: `claude-sonnet-5-5`, with `claude-haiku-5-5` for the low tiers
@@ -121,7 +127,10 @@ own config, wallet, `state.db`, paper ledger and seal key, memory and soul.
   strategy). Same models and LLM key as the parent.
 - **Limits:** at most `maxChildren` alive at once (default 2, set for a 1 GB
   VM). Children get `maxChildren: 0`, so they cannot spawn. A spawn is also
-  refused when free RAM + swap is under 350 MB. Rate limit: 3 spawns a day.
+  refused when available RAM (swap not counted) is under 250 MB; each child
+  needs about 150 MB. Children have a raised `oom_score_adj`, so under memory
+  pressure the kernel stops a child before the parent or your SSH session.
+  Rate limit: 3 spawns a day.
 - **Life and death:** a child pays rent and dies like its parent (equity at
   or below the critical threshold). A dead child exits and is not restarted;
   a crashed one is restarted (at most 5 times an hour).
