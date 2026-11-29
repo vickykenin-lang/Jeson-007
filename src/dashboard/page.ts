@@ -67,6 +67,7 @@ export const DASHBOARD_HTML = `<!doctype html>
   .chip b { font-weight: 650; } .chip.err b { color: var(--down); } .chip.ok b { color: var(--up); }
   .deny { font-size: 13px; padding: 6px 0; border-bottom: 1px solid var(--line); word-break: break-word; }
   .deny:last-child { border-bottom: 0; }
+  .axis { position: absolute; left: 6px; font-size: 11px; color: var(--muted); pointer-events: none; font-variant-numeric: tabular-nums; }
   pre.journal { margin: 0; white-space: pre-wrap; word-break: break-word; font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
     max-height: 360px; overflow: auto; }
   .alert { display: none; background: color-mix(in srgb, var(--down) 14%, var(--panel)); border: 1px solid var(--down);
@@ -85,7 +86,7 @@ export const DASHBOARD_HTML = `<!doctype html>
 <main>
   <div class="alert" id="alert"></div>
   <section class="panel"><div class="kpis" id="kpis"></div></section>
-  <section class="panel"><h2>Equity</h2><svg id="chart" viewBox="0 0 1000 220" preserveAspectRatio="none" role="img" aria-label="Equity over time"></svg></section>
+  <section class="panel"><h2>Equity</h2><div style="position:relative"><svg id="chart" viewBox="0 0 1000 220" preserveAspectRatio="none" role="img" aria-label="Equity over time"></svg><span class="axis" id="chartMax" style="top:0"></span><span class="axis" id="chartMin" style="bottom:4px"></span></div></section>
   <div class="grid2">
     <section class="panel"><h2>Open positions</h2><div class="scroll" id="positions"></div></section>
     <section class="panel"><h2>Recent trades</h2><div class="scroll" id="fills"></div></section>
@@ -184,13 +185,17 @@ export const DASHBOARD_HTML = `<!doctype html>
     var ys = points.map(function (p) { return p.equity; });
     if (start) ys.push(start);
     var min = Math.min.apply(null, ys), max = Math.max.apply(null, ys);
-    if (max - min < 1e-9) { max += 1; min -= 1; }
+    // Never zoom in past +-2% of starting capital: a 0.1% rent charge must not look like a crash.
+    var minSpan = Math.max((start || max) * 0.04, 1);
+    if (max - min < minSpan) { var mid = (max + min) / 2; min = mid - minSpan / 2; max = mid + minSpan / 2; }
     var pad = (max - min) * 0.08; min -= pad; max += pad;
     var t0 = new Date(points[0].time).getTime(), t1 = new Date(points[points.length - 1].time).getTime();
     var X = function (t) { return t1 === t0 ? 0 : ((t - t0) / (t1 - t0)) * 1000; };
     var Y = function (v) { return 210 - ((v - min) / (max - min)) * 200; };
     if (start) node("line", { x1: 0, x2: 1000, y1: Y(start), y2: Y(start), stroke: "var(--muted)", "stroke-dasharray": "4 4", "stroke-width": 1, "vector-effect": "non-scaling-stroke", opacity: .6 });
     var d = points.map(function (p, i) { return (i ? "L" : "M") + X(new Date(p.time).getTime()).toFixed(1) + " " + Y(p.equity).toFixed(1); }).join(" ");
+    document.getElementById("chartMax").textContent = num(max);
+    document.getElementById("chartMin").textContent = num(min);
     var last = points[points.length - 1].equity;
     var color = start && last < start ? "var(--down)" : "var(--up)";
     node("path", { d: d + " L1000 220 L0 220 Z", fill: color, opacity: .12 });
