@@ -100,9 +100,13 @@ export function createInferenceClient(
       backend !== "ollama" && /^(o[1-9]|gpt-5|gpt-4\.1)/.test(model);
     const tokenLimit = opts?.maxTokens || maxTokens;
 
+    const formattedMessages = messages.map(formatMessage);
     const body: Record<string, unknown> = {
       model,
-      messages: messages.map(formatMessage),
+      messages:
+        backend === "openai" && isGeminiOpenAiEndpoint(openaiBaseUrl)
+          ? withGeminiThoughtSignatures(formattedMessages)
+          : formattedMessages,
       stream: false,
     };
 
@@ -177,6 +181,52 @@ export function createInferenceClient(
     setLowComputeMode,
     getDefaultModel,
   };
+}
+
+/**
+ * Gemini thought signatures (OpenAI-compatible endpoint).
+ * Gemini returns a signature at tool_calls[i].extra_content.google.thought_signature
+ * and rejects the next request ("Function call is missing a thought_signature")
+ * unless it is sent back unchanged on that assistant tool call. Signatures are
+ * kept here by tool-call id; history without one (e.g. after a restart) gets
+ * Google's documented placeholder on the first call of each assistant message.
+ */
+const THOUGHT_SIGNATURE_SKIP = "skip_thought_signature_validator";
+const MAX_REMEMBERED_SIGNATURES = 2000;
+const toolCallExtraContent = new Map<string, unknown>();
+
+function rememberExtraContent(id: unknown, extra: unknown): void {
+  if (typeof id !== "string" || !id || !extra) return;
+  toolCallExtraContent.set(id, extra);
+  if (toolCallExtraContent.size > MAX_REMEMBERED_SIGNATURES) {
+    const oldest = toolCallExtraContent.keys().next().value;
+    if (oldest !== undefined) toolCallExtraContent.delete(oldest);
+  }
+}
+
+export function isGeminiOpenAiEndpoint(baseUrl: string | undefined): boolean {
+  return Boolean(baseUrl && /(^|\/\/)generativelanguage\.googleapis\.com\b/.test(baseUrl));
+}
+
+/** Attach the thought signatures Gemini expects on replayed assistant tool calls. */
+export function withGeminiThoughtSignatures(messages: Record<string, unknown>[]): Record<string, unknown>[] {
+  return messages.map((m) => {
+    const calls = m.tool_calls as Record<string, unknown>[] | undefined;
+    if (m.role !== "assistant" || !Array.isArray(calls) || calls.length === 0) return m;
+    const withExtra = calls.map((tc) => {
+      const extra = toolCallExtraContent.get(String(tc.id ?? ""));
+      return extra && !tc.extra_content ? { ...tc, extra_content: extra } : tc;
+    });
+    if (!withExtra.some((tc) => tc.extra_content)) {
+      withExtra[0] = { ...withExtra[0], extra_content: { google: { thought_signature: THOUGHT_SIGNATURE_SKIP } } };
+    }
+    return { ...m, tool_calls: withExtra };
+  });
+}
+
+/** Test hook. */
+export function _resetThoughtSignatures(): void {
+  toolCallExtraContent.clear();
 }
 
 function formatMessage(
@@ -270,6 +320,10 @@ async function chatViaOpenAiCompatible(params: {
     completionTokens: data.usage?.completion_tokens || 0,
     totalTokens: data.usage?.total_tokens || 0,
   };
+
+  for (const tc of message.tool_calls ?? []) {
+    if (tc?.extra_content) rememberExtraContent(tc.id, tc.extra_content);
+  }
 
   const toolCalls: InferenceToolCall[] | undefined =
     message.tool_calls?.map((tc: any) => ({
