@@ -25,7 +25,7 @@ import { MockConwayClient, MockInferenceClient, createTestConfig, createTestDb, 
 
 const LANE = "l".repeat(32);
 const VERIFIER = "v".repeat(32);
-const cfg = resolveTradingConfig({ enabled: true, enforceMarketHours: false });
+const cfg = resolveTradingConfig({ enabled: true, enforceMarketHours: false, intradayOnly: false });
 
 beforeAll(() => setLedgerSealKey(crypto.randomBytes(32)));
 afterAll(() => setLedgerSealKey(null));

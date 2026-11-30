@@ -7,6 +7,7 @@
  */
 
 import type { SurvivalTier } from "../types.js";
+import { clockBeforeClose, intradayPhase } from "./market-data.js";
 import type { AccountSnapshot, OrderSide, TradingConfig } from "./types.js";
 
 export interface RiskViolation {
@@ -44,11 +45,25 @@ export function checkOrderRisk(
   order: ProposedOrder,
   price: number,
   cfg: TradingConfig,
+  now: Date = new Date(),
 ): RiskViolation | null {
   if (snapshot.tampered) {
     return { code: "LEDGER_TAMPERED", message: "The paper ledger was modified outside the runtime. Trading is disabled." };
   }
   if (isReduceOnly(snapshot, order)) return null;
+
+  if (cfg.intradayOnly) {
+    const phase = intradayPhase(cfg.market, cfg.lastEntryMinutesBeforeClose, cfg.squareOffMinutesBeforeClose, now);
+    if (phase === "no_new_risk" || phase === "square_off") {
+      return {
+        code: "INTRADAY_CUTOFF",
+        message:
+          `Intraday only: no new positions after ${clockBeforeClose(cfg.market, cfg.lastEntryMinutesBeforeClose)}. ` +
+          `Every position is squared off at ${clockBeforeClose(cfg.market, cfg.squareOffMinutesBeforeClose)}. ` +
+          `Only reducing/closing orders are allowed now.`,
+      };
+    }
+  }
 
   const { equity } = snapshot;
   if (equity <= EPS) {

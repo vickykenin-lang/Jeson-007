@@ -88,6 +88,11 @@ const PROTECTED_FILES: readonly string[] = Object.freeze([
   "trading/tools.js",
   "trading/children.ts",
   "trading/children.js",
+  // the Founder's intraday rule and target
+  "trading/intraday.ts",
+  "trading/intraday.js",
+  "trading/market-data.ts",
+  "trading/market-data.js",
   // Dyson's lane server and kill switch (R15)
   "dyson/control.ts",
   "dyson/control.js",

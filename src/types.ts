@@ -238,6 +238,8 @@ export interface FinancialState {
     currency: string;
     leverage: number;
     tampered: boolean;
+    /** The Founder's target and progress, one line (absent when there is no target). */
+    target?: string;
   };
 }
 

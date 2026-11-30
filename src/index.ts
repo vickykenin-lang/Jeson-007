@@ -36,11 +36,15 @@ import { prettySink } from "./observability/pretty-sink.js";
 import { bootstrapTopup } from "./conway/topup.js";
 import { randomUUID } from "crypto";
 import { resumeLocalChildren, stopAllChildren } from "./trading/children.js";
+import { enforceIntradaySquareOff } from "./trading/intraday.js";
+import { resolveTradingConfig } from "./trading/types.js";
 import { readControl } from "./dyson/control.js";
 import { keccak256, toHex } from "viem";
 
 const logger = createLogger("main");
 const VERSION = "0.2.1";
+/** How often the intraday square-off is checked while the process runs. */
+const SQUARE_OFF_CHECK_MS = 30_000;
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
@@ -416,9 +420,36 @@ async function run(): Promise<void> {
     }
   }
 
+  // Intraday only: the runtime squares off at the cutoff even while the agent sleeps
+  // (each child trader runs its own copy of this check in its own process).
+  let squareOffTimer: ReturnType<typeof setInterval> | null = null;
+  if (config.trading?.enabled) {
+    const tradingCfg = resolveTradingConfig(config.trading);
+    if (tradingCfg.intradayOnly) {
+      let busy = false;
+      squareOffTimer = setInterval(() => {
+        if (busy) return;
+        busy = true;
+        enforceIntradaySquareOff(db.raw, tradingCfg)
+          .then((r) => {
+            for (const f of r.fills) {
+              logger.info(`[TRADING] Intraday square-off: ${f.side.toUpperCase()} ${f.quantity} ${f.symbol} @ ${f.price.toFixed(2)}`);
+            }
+            for (const e of r.errors) logger.warn(`[TRADING] Square-off waiting for a price: ${e}`);
+          })
+          .catch((err: any) => logger.warn(`[TRADING] Square-off check failed: ${err?.message ?? err}`))
+          .finally(() => {
+            busy = false;
+          });
+      }, SQUARE_OFF_CHECK_MS);
+      squareOffTimer.unref?.();
+    }
+  }
+
   // Handle graceful shutdown
   const shutdown = () => {
     logger.info(`[${new Date().toISOString()}] Shutting down...`);
+    if (squareOffTimer) clearInterval(squareOffTimer);
     stopAllChildren();
     heartbeat.stop();
     db.setAgentState("sleeping");

@@ -77,6 +77,7 @@ const FRICTIONLESS: Partial<TradingConfig> = {
   feeBps: 0,
   slippageBps: 0,
   enforceMarketHours: false,
+  intradayOnly: false, // time-independent: see intraday-target.test.ts
 };
 
 describe("paper ledger accounting", () => {

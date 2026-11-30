@@ -66,6 +66,7 @@ import { ProviderRegistry } from "../inference/provider-registry.js";
 import { UnifiedInferenceClient } from "../inference/inference-client.js";
 import { isIdleOnlyTool } from "./idle-only-tools.js";
 import { createTradingTools, refreshPaperAccount } from "../trading/tools.js";
+import { formatTargetProgress, targetProgress } from "../trading/intraday.js";
 import { selectTradingModeTools } from "../trading/tool-allowlist.js";
 import { getTradingSurvivalTier } from "../trading/risk.js";
 import { isMarketOpen } from "../trading/market-data.js";
@@ -1154,10 +1155,14 @@ async function getAgentFinancialState(
 ): Promise<FinancialState> {
   const base = await getFinancialState(conway, address, db, chainType);
   if (!tradingCfg) return base;
-  const { snapshot, liquidations, quoteErrors, rentCharged } = await refreshPaperAccount(db.raw, tradingCfg);
+  const { snapshot, liquidations, squaredOff, quoteErrors, rentCharged } = await refreshPaperAccount(db.raw, tradingCfg);
   if (rentCharged > 0) {
     logger.info(`[RENT] Charged ${tradingCfg.currency} ${rentCharged.toFixed(2)} daily rent. Equity now ${snapshot.equity.toFixed(2)}.`);
   }
+  if (squaredOff.length > 0) {
+    logger.info(`[TRADING] Intraday square-off: ${squaredOff.length} position(s) closed.`);
+  }
+  const target = targetProgress(db.raw, tradingCfg, snapshot);
   if (liquidations.length > 0) {
     logger.warn(`[TRADING] Margin call: ${liquidations.length} position(s) force-closed.`);
   }
@@ -1176,6 +1181,7 @@ async function getAgentFinancialState(
       currency: tradingCfg.currency,
       leverage: snapshot.leverage,
       tampered: snapshot.tampered,
+      ...(target ? { target: formatTargetProgress(target) } : {}),
     },
   };
 }

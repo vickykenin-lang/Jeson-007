@@ -10,7 +10,8 @@ import fs from "fs";
 import type BetterSqlite3 from "better-sqlite3";
 import { listChildRows, readChildStatus } from "../trading/children.js";
 import { verifyLedgerSealReadOnly } from "../trading/ledger.js";
-import { isMarketOpen } from "../trading/market-data.js";
+import { targetProgress, type TargetProgress } from "../trading/intraday.js";
+import { clockBeforeClose, isMarketOpen } from "../trading/market-data.js";
 import { getTradingSurvivalTier } from "../trading/risk.js";
 import type { TradingConfig } from "../trading/types.js";
 
@@ -33,7 +34,12 @@ export interface DashboardState {
     maxLeverage: number;
     maintenanceMarginPct: number;
     dailyLossLimitPct: number;
+    /** Intraday only: "HH:MM" times, or null when positions may be held overnight. */
+    lastEntryAt: string | null;
+    squareOffAt: string | null;
   };
+  /** The Founder's target and progress (null when there is none). */
+  target: TargetProgress | null;
   account: null | {
     equity: number;
     cash: number;
@@ -266,7 +272,10 @@ export function buildDashboardState(
       maxLeverage: cfg?.maxLeverage ?? 0,
       maintenanceMarginPct: cfg?.maintenanceMarginPct ?? 0,
       dailyLossLimitPct: cfg?.dailyLossLimitPct ?? 0,
+      lastEntryAt: cfg?.intradayOnly ? clockBeforeClose(cfg.market, cfg.lastEntryMinutesBeforeClose) : null,
+      squareOffAt: cfg?.intradayOnly ? clockBeforeClose(cfg.market, cfg.squareOffMinutesBeforeClose) : null,
     },
+    target: cfg && account ? targetProgress(db, cfg, account, now) : null,
     account,
     children: listChildRows(db).map((row) => {
       const c = readChildStatus(row);

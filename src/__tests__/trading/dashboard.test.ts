@@ -24,7 +24,7 @@ import { createTestDb } from "../mocks.js";
 beforeAll(() => setLedgerSealKey(crypto.randomBytes(32)));
 afterAll(() => setLedgerSealKey(null));
 
-const cfg = resolveTradingConfig({ enabled: true, feeBps: 0, slippageBps: 0, enforceMarketHours: false });
+const cfg = resolveTradingConfig({ enabled: true, feeBps: 0, slippageBps: 0, enforceMarketHours: false, intradayOnly: false });
 
 function seed(db: AutomatonDatabase): void {
   ensurePaperSchema(db.raw, cfg);

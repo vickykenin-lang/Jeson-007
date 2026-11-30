@@ -82,12 +82,46 @@ out uses the default shown below.
     "sandboxMaxMemoryMb": 2048,
     "sandboxMaxDiskGb": 20,
 
+    "intradayOnly": true,
+    "lastEntryMinutesBeforeClose": 30,
+    "squareOffMinutesBeforeClose": 20,
+
+    "dailyTargetPct": 10,
+    "targetFrom": "2026-12-01",
+    "targetUntil": "2026-12-31",
+
     "tierThresholdsPct": { "normal": 60, "lowCompute": 30, "critical": 10 }
   }
 }
 ```
 
 Set `"market": "US"` for US stocks (currency defaults to USD).
+
+## Intraday only, and the Founder's target
+
+The Founder's rule from 1 Dec 2026: **nothing is held overnight** (`intradayOnly`, on by default).
+
+- **No new risk** from `lastEntryMinutesBeforeClose` before the close (NSE: 15:00). Reducing or
+  closing a position is always allowed.
+- **Square-off** at `squareOffMinutesBeforeClose` before the close (NSE: 15:10): the runtime, not
+  the agent, closes every open position at market, with the usual slippage and fee, like a
+  broker's MIS auto square-off. The fills are sealed ledger entries with reason `square_off`.
+  The check runs every 30 seconds in the main process, so it works while the agent sleeps; each
+  child trader runs its own. If a quote fails it tries again; in the session's last 2 minutes it
+  closes at the last marked price rather than hold overnight. It runs whatever Dyson's control
+  mode is: closing risk is always allowed.
+- A position left over from an earlier day (the VPS was down at square-off) is closed at the next
+  open, and an order placed before that happens is not placed (the agent sees why).
+
+**Target** (`dailyTargetPct`, `targetFrom`, `targetUntil`; default: the Founder's 10% a day for
+December 2026). It changes no limit; the agent sees it in its instructions and its progress at
+every wake and in `get_portfolio`, and the dashboard shows it ("Avg per day"):
+
+- a day's result is its P&L after fees as a % of that day's starting equity; rent and child
+  funding are transfers, not trading results, and are left out (as in "Today P&L");
+- every weekday of the period counts, a day without trades as 0%; today counts once the session
+  has opened. Exchange holidays are not modelled, so 25 Dec counts as a 0% day.
+- past days are read from the sealed ledger only, so Dyson can recompute them.
 
 ## Survival tiers
 

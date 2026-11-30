@@ -78,6 +78,21 @@ export interface TradingConfig {
   /** Largest capital a child may get, as % of current equity. */
   maxChildCapitalPct: number;
 
+  // ── Intraday only (the Founder, 30 Nov 2026) ──
+  /** Every position is closed the same day; nothing is held overnight. */
+  intradayOnly: boolean;
+  /** No new risk this many minutes before the close (NSE 30 → 15:00). */
+  lastEntryMinutesBeforeClose: number;
+  /** The runtime squares off every position this many minutes before the close (NSE 20 → 15:10). */
+  squareOffMinutesBeforeClose: number;
+
+  // ── The Founder's target (shown to the agent and on the dashboard; changes no limit) ──
+  /** Average profit per trading day to aim for, % of that day's starting equity. 0 = no target. */
+  dailyTargetPct: number;
+  /** First and last day of the target (YYYY-MM-DD, market calendar). */
+  targetFrom: string;
+  targetUntil: string;
+
   // ── Survival tiers (equity as % of starting capital) ──
   tierThresholdsPct: {
     /** At or above this → normal (at or above 100% → high). */
@@ -123,6 +138,14 @@ export const DEFAULT_TRADING_CONFIG: TradingConfig = {
   minChildCapitalPct: 10,
   maxChildCapitalPct: 30,
 
+  intradayOnly: true,
+  lastEntryMinutesBeforeClose: 30,
+  squareOffMinutesBeforeClose: 20,
+
+  dailyTargetPct: 10,
+  targetFrom: "2026-12-01",
+  targetUntil: "2026-12-31",
+
   tierThresholdsPct: {
     normal: 60,
     lowCompute: 30,
@@ -153,6 +176,7 @@ export function resolveTradingConfig(
     "sandboxMaxPerDay", "sandboxMaxVcpu", "sandboxMaxMemoryMb", "sandboxMaxDiskGb",
     "idleSleepOpenSeconds", "idleSleepClosedSeconds",
     "dailyRentPct", "maxChildren", "minChildCapitalPct", "maxChildCapitalPct",
+    "lastEntryMinutesBeforeClose", "squareOffMinutesBeforeClose", "dailyTargetPct",
   ];
   for (const key of numericKeys) {
     const v = merged[key] as unknown;
@@ -161,6 +185,15 @@ export function resolveTradingConfig(
     }
   }
   if (merged.maxLeverage < 1) merged.maxLeverage = 1;
+  if (typeof merged.intradayOnly !== "boolean") merged.intradayOnly = DEFAULT_TRADING_CONFIG.intradayOnly;
+  // New risk must stop no later than the square-off.
+  if (merged.lastEntryMinutesBeforeClose < merged.squareOffMinutesBeforeClose) {
+    merged.lastEntryMinutesBeforeClose = merged.squareOffMinutesBeforeClose;
+  }
+  const isDay = (v: unknown) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
+  if (!isDay(merged.targetFrom) || !isDay(merged.targetUntil) || merged.targetFrom > merged.targetUntil) {
+    merged.dailyTargetPct = 0;
+  }
   return merged;
 }
 
@@ -222,5 +255,6 @@ export interface Fill {
   price: number;
   fee: number;
   realizedPnl: number;
-  reason: "agent" | "margin_call";
+  /** agent: its own order · margin_call: broker-style liquidation · square_off: intraday close by the runtime */
+  reason: "agent" | "margin_call" | "square_off";
 }

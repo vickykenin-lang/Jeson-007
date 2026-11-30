@@ -17,7 +17,8 @@ import {
   recordEquitySample,
   recordQuote,
 } from "./ledger.js";
-import { getPriceProvider, isMarketOpen, normalizeSymbol } from "./market-data.js";
+import { clockBeforeClose, getPriceProvider, isMarketOpen, normalizeSymbol } from "./market-data.js";
+import { enforceIntradaySquareOff, formatTargetProgress, targetProgress } from "./intraday.js";
 import { isChildProcessRunning, listChildRows, readChildStatus, spawnLocalChild } from "./children.js";
 import { readControl } from "../dyson/control.js";
 import { checkOrderRisk } from "./risk.js";
@@ -52,6 +53,12 @@ export function formatSnapshot(s: AccountSnapshot, cfg: TradingConfig): string {
       ? [`Living cost: rent ${money((s.startingCapital * cfg.dailyRentPct) / 100, cfg)} per day, charged from cash (paid so far: ${money(s.rentPaid ?? 0, cfg)})`]
       : []),
     ...((s.childFunding ?? 0) > 0 ? [`Capital given to child traders: ${money(s.childFunding ?? 0, cfg)}`] : []),
+    ...(cfg.intradayOnly
+      ? [
+          `Intraday only: no new positions after ${clockBeforeClose(cfg.market, cfg.lastEntryMinutesBeforeClose)}; ` +
+            `every position is squared off at ${clockBeforeClose(cfg.market, cfg.squareOffMinutesBeforeClose)}`,
+        ]
+      : []),
   ];
   if (s.positions.length === 0) {
     lines.push("Positions: none");
@@ -68,17 +75,25 @@ export function formatSnapshot(s: AccountSnapshot, cfg: TradingConfig): string {
 }
 
 function formatFill(f: Fill, cfg: TradingConfig): string {
-  return `${f.time} ${f.reason === "margin_call" ? "[MARGIN CALL] " : ""}${f.side.toUpperCase()} ${f.quantity} ${f.symbol} @ ${f.price.toFixed(2)} | fee ${money(f.fee, cfg)} | realized ${money(f.realizedPnl, cfg)}`;
+  const tag = f.reason === "margin_call" ? "[MARGIN CALL] " : f.reason === "square_off" ? "[SQUARE-OFF] " : "";
+  return `${f.time} ${tag}${f.side.toUpperCase()} ${f.quantity} ${f.symbol} @ ${f.price.toFixed(2)} | fee ${money(f.fee, cfg)} | realized ${money(f.realizedPnl, cfg)}`;
 }
 
 /**
- * Re-mark every open position at live prices, then apply a margin call if
- * maintenance margin is breached. Used each agent turn and by get_portfolio.
+ * Re-mark every open position at live prices, square off what intraday rules
+ * close, then apply a margin call if maintenance margin is breached. Used each
+ * agent turn and by get_portfolio.
  */
 export async function refreshPaperAccount(
   db: ToolContext["db"]["raw"],
   cfg: TradingConfig,
-): Promise<{ snapshot: AccountSnapshot; liquidations: Fill[]; quoteErrors: string[]; rentCharged: number }> {
+): Promise<{
+  snapshot: AccountSnapshot;
+  liquidations: Fill[];
+  squaredOff: Fill[];
+  quoteErrors: string[];
+  rentCharged: number;
+}> {
   ensurePaperSchema(db, cfg);
   const rentCharged = applyDailyRent(db, cfg);
   const provider = getPriceProvider();
@@ -90,10 +105,12 @@ export async function refreshPaperAccount(
       quoteErrors.push(`${p.symbol}: ${err?.message ?? String(err)}`);
     }
   }
+  const squareOff = await enforceIntradaySquareOff(db, cfg);
+  quoteErrors.push(...squareOff.errors);
   const liquidations = enforceMarginCall(db, cfg);
   const snapshot = getSnapshot(db, cfg);
   recordEquitySample(db, snapshot.equity, snapshot.leverage);
-  return { snapshot, liquidations, quoteErrors, rentCharged };
+  return { snapshot, liquidations, squaredOff: squareOff.fills, quoteErrors, rentCharged };
 }
 
 function parseOrderArgs(args: Record<string, unknown>): { symbol: string; side: OrderSide; quantity: number } | string {
@@ -124,6 +141,12 @@ async function executeMarketOrder(
 
   if (cfg.enforceMarketHours && !isMarketOpen(cfg.market)) {
     return `Blocked: ${cfg.market} market is closed. Orders fill only during regular hours.`;
+  }
+
+  // Intraday square-off first: the order was sized against positions that may now be gone.
+  const squared = await enforceIntradaySquareOff(db, cfg);
+  if (squared.fills.length > 0) {
+    return `Not placed: the intraday square-off closed positions before your order.\n${squared.fills.map((f) => formatFill(f, cfg)).join("\n")}\n\n${formatSnapshot(getSnapshot(db, cfg), cfg)}`;
   }
 
   // Live price, then re-check risk at the actual fill price.
@@ -261,12 +284,17 @@ export function createTradingTools(): AutomatonTool[] {
       parameters: { type: "object", properties: {} },
       execute: async (_args, ctx) => {
         const cfg = cfgOf(ctx);
-        const { snapshot, liquidations, quoteErrors } = await refreshPaperAccount(ctx.db.raw, cfg);
+        const { snapshot, liquidations, squaredOff, quoteErrors } = await refreshPaperAccount(ctx.db.raw, cfg);
         const out: string[] = [];
+        if (squaredOff.length > 0) {
+          out.push("INTRADAY SQUARE-OFF — positions were closed:", ...squaredOff.map((f) => formatFill(f, cfg)), "");
+        }
         if (liquidations.length > 0) {
           out.push("MARGIN CALL — positions were force-closed:", ...liquidations.map((f) => formatFill(f, cfg)), "");
         }
         out.push(formatSnapshot(snapshot, cfg));
+        const target = targetProgress(ctx.db.raw, cfg, snapshot);
+        if (target) out.push(formatTargetProgress(target));
         out.push(`Market ${cfg.market}: ${isMarketOpen(cfg.market) ? "OPEN" : "CLOSED"}`);
         if (quoteErrors.length > 0) out.push(`Price refresh failed for: ${quoteErrors.join("; ")}`);
         return out.join("\n");

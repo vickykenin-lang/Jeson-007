@@ -26,7 +26,7 @@ afterAll(() => setLedgerSealKey(null));
 
 describe("agent loop in trading mode", () => {
   let db: AutomatonDatabase;
-  const trading = resolveTradingConfig({ enabled: true, enforceMarketHours: false, dailyRentPct: 0 }); // rent: see rent-children.test.ts
+  const trading = resolveTradingConfig({ enabled: true, enforceMarketHours: false, dailyRentPct: 0, intradayOnly: false }); // rent: see rent-children.test.ts
 
   beforeEach(() => {
     db = createTestDb();
@@ -78,6 +78,28 @@ describe("agent loop in trading mode", () => {
     expect(execCalls[0].error).toBeUndefined();
     expect(execCalls[1].error).toContain("TRADING_EXEC_FORBIDDEN");
     expect(conway.execCalls.map((c) => c.command)).toEqual(["echo research"]);
+  });
+
+  it("tells the agent the intraday rule and the Founder's target with its progress", async () => {
+    const intraday = resolveTradingConfig({ enabled: true, enforceMarketHours: false, dailyRentPct: 0 });
+    const inference = new MockInferenceClient([noToolResponse("Done.")]);
+    await runAgentLoop({
+      identity: createTestIdentity(),
+      config: createTestConfig({ trading: intraday }),
+      db,
+      conway: new MockConwayClient(),
+      inference,
+      policyEngine: new PolicyEngine(db.raw, createDefaultRules(undefined, intraday)),
+      spendTracker: new SpendTracker(db.raw),
+    });
+    const messages = inference.calls[0].messages;
+    const system = messages.find((m) => m.role === "system")?.content ?? "";
+    expect(system).toContain("INTRADAY ONLY (the Founder's rule)");
+    expect(system).toContain("No new positions after 15:00");
+    expect(system).toContain("At 15:10 the runtime squares off EVERY open position");
+    expect(system).toContain("FOUNDER'S TARGET (2026-12-01 to 2026-12-31): an average of 10% profit per trading day");
+    const wake = messages.filter((m) => m.role === "user").map((m) => m.content).join("\n");
+    expect(wake).toContain("Founder's target: average 10%");
   });
 
   it("stops as dead when paper equity is blown, without calling the model", async () => {

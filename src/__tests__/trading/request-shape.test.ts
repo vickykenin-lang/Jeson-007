@@ -106,7 +106,7 @@ describe("context shape", () => {
 
 describe("agent loop request shape (Gemini rules)", () => {
   let db: AutomatonDatabase;
-  const trading = resolveTradingConfig({ enabled: true, enforceMarketHours: false });
+  const trading = resolveTradingConfig({ enabled: true, enforceMarketHours: false, intradayOnly: false });
   beforeEach(() => {
     db = createTestDb();
   });

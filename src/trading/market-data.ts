@@ -151,3 +151,48 @@ export function isMarketOpen(market: TradingMarket, now: Date = new Date()): boo
 export function marketDate(market: TradingMarket, now: Date = new Date()): string {
   return localParts(now, MARKET_SESSIONS[market].tz).ymd;
 }
+
+/**
+ * Where the session is for an intraday-only account:
+ * closed · open · no_new_risk (only reducing/closing) · square_off (the runtime closes everything).
+ */
+export type IntradayPhase = "closed" | "open" | "no_new_risk" | "square_off";
+
+export function intradayPhase(
+  market: TradingMarket,
+  lastEntryMinutesBeforeClose: number,
+  squareOffMinutesBeforeClose: number,
+  now: Date = new Date(),
+): IntradayPhase {
+  const s = MARKET_SESSIONS[market];
+  const { weekday, minutes } = localParts(now, s.tz);
+  if (weekday === "Sat" || weekday === "Sun" || minutes < s.open || minutes >= s.close) return "closed";
+  if (minutes >= s.close - squareOffMinutesBeforeClose) return "square_off";
+  if (minutes >= s.close - lastEntryMinutesBeforeClose) return "no_new_risk";
+  return "open";
+}
+
+/** Minutes left in today's regular session (0 when closed). */
+export function minutesToClose(market: TradingMarket, now: Date = new Date()): number {
+  if (!isMarketOpen(market, now)) return 0;
+  return MARKET_SESSIONS[market].close - localParts(now, MARKET_SESSIONS[market].tz).minutes;
+}
+
+/** Exchange-local clock time a number of minutes before the close, e.g. NSE 20 → "15:10". */
+export function clockBeforeClose(market: TradingMarket, minutesBefore: number): string {
+  const m = MARKET_SESSIONS[market].close - minutesBefore;
+  return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+}
+
+/** True once today's regular session has opened (a weekday, at or after the open). */
+export function sessionHasOpened(market: TradingMarket, now: Date = new Date()): boolean {
+  const s = MARKET_SESSIONS[market];
+  const { weekday, minutes } = localParts(now, s.tz);
+  return weekday !== "Sat" && weekday !== "Sun" && minutes >= s.open;
+}
+
+/** Monday to Friday, for a YYYY-MM-DD calendar date. Exchange holidays are not modelled. */
+export function isWeekdayDate(ymd: string): boolean {
+  const d = new Date(`${ymd}T00:00:00Z`).getUTCDay();
+  return d >= 1 && d <= 5;
+}

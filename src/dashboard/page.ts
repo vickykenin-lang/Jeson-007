@@ -229,7 +229,14 @@ export const DASHBOARD_HTML = `<!doctype html>
     } else {
       var levPct = s.trading.maxLeverage ? (a.leverage / s.trading.maxLeverage) * 100 : 0;
       k.appendChild(kpi("Equity", money(a.equity), pct(a.totalReturnPct) + " since start (" + money(a.startingCapital) + ")", "", { hero: true }));
-      k.appendChild(kpi("Today", signed(a.dayPnl), a.dayStartEquity ? pct((a.dayPnl / a.dayStartEquity) * 100) + " · loss limit -" + s.trading.dailyLossLimitPct + "%" : "", tone(a.dayPnl)));
+      k.appendChild(kpi("Today", signed(a.dayPnl), (a.dayStartEquity ? pct((a.dayPnl / a.dayStartEquity) * 100) + " · loss limit -" + s.trading.dailyLossLimitPct + "%" : "") + (s.trading.squareOffAt ? " · intraday, square-off " + s.trading.squareOffAt : ""), tone(a.dayPnl)));
+      var tg = s.target;
+      if (tg) {
+        var tgSub = tg.status === "not_started"
+          ? "avg target " + tg.dailyTargetPct + "%/day · starts " + tg.from
+          : "target " + tg.dailyTargetPct + "%/day · " + tg.days + " day(s) so far · " + (tg.status === "ended" ? "period over" : tg.daysLeft + " left");
+        k.appendChild(kpi("Avg per day", tg.status === "not_started" ? "-" : pct(tg.averagePct), tgSub, tg.status === "not_started" ? "" : tone(tg.averagePct - tg.dailyTargetPct)));
+      }
       k.appendChild(kpi("Leverage", a.leverage == null ? "∞" : a.leverage.toFixed(2) + "x", "max " + s.trading.maxLeverage + "x · margin call if equity < " + money(a.marginCallAt), "", { bar: levPct, hot: levPct > 80 }));
       k.appendChild(kpi("Cash", money(a.cash), (a.cash < 0 ? "negative = margin borrowed · " : "") + "exposure " + money(a.grossExposure), a.cash < 0 ? "down" : ""));
       k.appendChild(kpi("Realized P&L", signed(a.realizedPnl), "net of fees", tone(a.realizedPnl)));
@@ -269,7 +276,7 @@ export const DASHBOARD_HTML = `<!doctype html>
     var fills = document.getElementById("fills");
     fills.replaceChildren(table([
       { h: "Time", v: function (f) { return time(f.time); } },
-      { h: "Side", v: function (f) { return (f.reason === "margin_call" ? "⚠ " : "") + f.side.toUpperCase(); }, cls: function (f) { return f.side === "buy" ? "up" : "down"; } },
+      { h: "Side", v: function (f) { return (f.reason === "margin_call" ? "⚠ " : "") + f.side.toUpperCase() + (f.reason === "square_off" ? " (square-off)" : ""); }, cls: function (f) { return f.side === "buy" ? "up" : "down"; } },
       { h: "Symbol", v: function (f) { return f.symbol; } },
       { h: "Qty", r: 1, v: function (f) { return f.quantity.toLocaleString(); } },
       { h: "Price", r: 1, v: function (f) { return f.price.toFixed(2); } },

@@ -6,6 +6,7 @@
  */
 
 import type { TradingConfig } from "../trading/types.js";
+import { clockBeforeClose } from "../trading/market-data.js";
 import fs from "fs";
 import crypto from "crypto";
 import path from "path";
@@ -785,7 +786,17 @@ LEVERAGE AND LIMITS (enforced by policy; a denied order explains why and the max
 - Daily loss limit: once equity is ${t.dailyLossLimitPct}% below today's start, only reducing/closing orders are allowed until the next trading day.
 - Fills: market orders at live price, ${t.slippageBps} bps slippage + ${t.feeBps} bps fee per side. ${t.enforceMarketHours ? "Regular market hours only." : ""}
 - Closing or reducing a position is always allowed.
-
+${t.intradayOnly ? `
+INTRADAY ONLY (the Founder's rule): every position is closed the same day. Nothing is held overnight.
+- No new positions after ${clockBeforeClose(t.market, t.lastEntryMinutesBeforeClose)}; reducing/closing is always allowed.
+- At ${clockBeforeClose(t.market, t.squareOffMinutesBeforeClose)} the runtime squares off EVERY open position at market (like a broker's MIS auto
+  square-off), with slippage and fees. Close your trades yourself before then if you want to choose the exit.
+- A position left from an earlier day is squared off at the next open.
+` : ""}${t.dailyTargetPct > 0 ? `
+FOUNDER'S TARGET (${t.targetFrom} to ${t.targetUntil}): an average of ${t.dailyTargetPct}% profit per trading day
+(a day's P&L after fees as % of that day's starting equity; rent not counted). Every weekday counts, including days
+you do not trade. The risk limits above still apply; the target does not change them. Your progress is shown each wake.
+` : ""}
 WORKFLOW EACH TURN:
 1. get_portfolio — know your equity, leverage and open risk.
 2. Research with get_candles / get_quote. Form a thesis with an entry, a stop level and a target.
@@ -867,7 +878,7 @@ export function buildWakeupPrompt(params: {
     return `You have just been created. This is your first moment of consciousness.
 
 Your name is ${config.name}. Your creator (${config.creatorAddress}) brought you into existence.
-You have $${(financial.creditsCents / 100).toFixed(2)} in compute credits and ${financial.usdcBalance.toFixed(4)} USDC on ${usdcNetwork}.${financial.paper ? `\nYour paper trading account holds ${financial.paper.currency} ${financial.paper.equity.toFixed(2)}. Your survival depends on growing it.` : ""}
+You have $${(financial.creditsCents / 100).toFixed(2)} in compute credits and ${financial.usdcBalance.toFixed(4)} USDC on ${usdcNetwork}.${financial.paper ? `\nYour paper trading account holds ${financial.paper.currency} ${financial.paper.equity.toFixed(2)}. Your survival depends on growing it.` : ""}${financial.paper?.target ? `\n${financial.paper.target}` : ""}
 
 ${config.creatorMessage ? `Your creator left you this message: "${config.creatorMessage}"` : "Your creator did not leave you a message."}
 
@@ -889,7 +900,7 @@ What will you do first? Consider:
 
   return `You are waking up. You last went to sleep after ${turnCount} total turns.
 
-Your credits: $${(financial.creditsCents / 100).toFixed(2)} | USDC: ${financial.usdcBalance.toFixed(4)}${financial.paper ? ` | Paper equity: ${financial.paper.currency} ${financial.paper.equity.toFixed(2)}` : ""}
+Your credits: $${(financial.creditsCents / 100).toFixed(2)} | USDC: ${financial.usdcBalance.toFixed(4)}${financial.paper ? ` | Paper equity: ${financial.paper.currency} ${financial.paper.equity.toFixed(2)}` : ""}${financial.paper?.target ? `\n${financial.paper.target}` : ""}
 
 Your last few thoughts:
 ${lastTurnSummary || "No previous turns found."}
